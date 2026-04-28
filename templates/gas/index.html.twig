@@ -1,0 +1,217 @@
+{% extends 'base.html.twig' %}
+
+{% block body %}
+<div class="container">
+
+    {# Sélecteur d'adresse #}
+    {% if addresses|length > 1 %}
+    <div class="filters" style="margin-bottom:24px;">
+        <div>
+            <label>Adresse</label>
+            <select onchange="window.location='/?address='+this.value">
+                <option value="" {% if not selectedAddress %}selected{% endif %}>Toutes</option>
+                {% for addr in addresses %}
+                <option value="{{ addr }}" {% if addr == selectedAddress %}selected{% endif %}>
+                    {{ addr|slice(0,6) }}…{{ addr|slice(-4) }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+    </div>
+    {% endif %}
+
+    {# Stats globaux #}
+    {% set totalTx  = 0 %}
+    {% set totalUsd = 0.0 %}
+    {% for key, row in summary %}
+        {% set totalTx  = totalTx  + row.tx_count %}
+        {% set totalUsd = totalUsd + row.total_usd %}
+    {% endfor %}
+
+    <div class="stats">
+        <div class="stat-card">
+            <div class="label">Transactions</div>
+            <div class="value">{{ totalTx|number_format }}</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Total Gas (USD)</div>
+            <div class="value" style="color:#e3b341">
+                {% if totalUsd > 0 %}${{ totalUsd|number_format(2) }}{% else %}—{% endif %}
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Blockchains</div>
+            <div class="value">{{ chains|length }}</div>
+        </div>
+    </div>
+
+    {# Résumé par année × chain #}
+    {% if summary is not empty %}
+    <div class="section-title">Résumé annuel</div>
+    <div class="filters" style="margin-bottom:12px;">
+        <div>
+            <label>Année</label>
+            <select id="sf-year">
+                <option value="">Toutes</option>
+                {% for year in years %}<option>{{ year }}</option>{% endfor %}
+            </select>
+        </div>
+        <div>
+            <label>Blockchain</label>
+            <select id="sf-chain">
+                <option value="">Toutes</option>
+                {% for chain in chains %}<option>{{ chain }}</option>{% endfor %}
+            </select>
+        </div>
+    </div>
+
+    <table id="summary-table" style="margin-bottom:32px">
+        <thead>
+            <tr>
+                <th>Année</th>
+                <th>Blockchain</th>
+                <th>Token</th>
+                <th>Transactions</th>
+                <th>Gas (natif)</th>
+                <th>Gas (USD)</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for year in years %}
+            {% for chain in chains %}
+            {% set key = year ~ '|' ~ chain %}
+            {% set row = summary[key] ?? null %}
+            {% if row %}
+            <tr data-year="{{ year }}" data-chain="{{ chain }}" data-tx="{{ row.tx_count }}" data-usd="{{ row.total_usd|default(0) }}">
+                <td><strong>{{ year }}</strong></td>
+                <td>{{ chain }}</td>
+                <td class="muted">{{ row.token }}</td>
+                <td class="amount">{{ row.tx_count|number_format }}</td>
+                <td class="amount" style="color:#3fb950">
+                    {{ row.total_native|number_format(6) }} {{ row.token }}
+                </td>
+                <td class="amount" style="color:#e3b341">
+                    {% if row.total_usd %}${{ row.total_usd|number_format(2) }}{% else %}<span class="muted">—</span>{% endif %}
+                </td>
+            </tr>
+            {% endif %}
+            {% endfor %}
+        {% endfor %}
+        </tbody>
+        <tfoot>
+            <tr>
+                <td colspan="3"><strong>Total</strong></td>
+                <td class="amount"><strong id="total-tx"></strong></td>
+                <td></td>
+                <td class="amount" style="color:#e3b341"><strong id="total-usd"></strong></td>
+            </tr>
+        </tfoot>
+    </table>
+
+    <script>
+    (function () {
+        const selYear  = document.getElementById('sf-year');
+        const selChain = document.getElementById('sf-chain');
+        const rows     = document.querySelectorAll('#summary-table tbody tr');
+        const elTx     = document.getElementById('total-tx');
+        const elUsd    = document.getElementById('total-usd');
+
+        function updateTotals() {
+            let tx = 0, usd = 0;
+            rows.forEach(function (tr) {
+                if (tr.style.display === 'none') return;
+                tx  += parseInt(tr.dataset.tx  || 0, 10);
+                usd += parseFloat(tr.dataset.usd || 0);
+            });
+            elTx.textContent  = tx.toLocaleString('fr-FR');
+            elUsd.textContent = usd > 0 ? '$' + usd.toLocaleString('fr-FR', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '—';
+        }
+
+        function filter() {
+            const y = selYear.value, c = selChain.value;
+            rows.forEach(function (tr) {
+                tr.style.display = ((!y || tr.dataset.year === y) && (!c || tr.dataset.chain === c)) ? '' : 'none';
+            });
+            updateTotals();
+        }
+
+        selYear.addEventListener('change', filter);
+        selChain.addEventListener('change', filter);
+        updateTotals();
+    })();
+    </script>
+    {% endif %}
+
+    {# Transactions récentes #}
+    <div class="section-title">Transactions récentes</div>
+    {% if txs is empty %}
+        <div class="empty">
+            Aucune transaction. Lancez <code>bin/console app:seed-chains</code> puis <code>bin/console app:sync-gas &lt;adresse&gt;</code>.
+        </div>
+    {% else %}
+    <div class="filters" style="margin-bottom:12px;">
+        <div>
+            <label>Blockchain</label>
+            <select id="ef-chain">
+                <option value="">Toutes</option>
+                {% for chain in chains %}<option>{{ chain }}</option>{% endfor %}
+            </select>
+        </div>
+    </div>
+    <table id="txs-table">
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th>Blockchain</th>
+                <th>Gas utilisé</th>
+                <th>Gas price (Gwei)</th>
+                <th>Coût natif</th>
+                <th>Coût USD</th>
+                <th>Tx</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% set explorerBase = {
+            'mainnet':  'https://etherscan.io',
+            'arbitrum': 'https://arbiscan.io',
+            'base':     'https://basescan.org',
+            'optimism': 'https://optimistic.etherscan.io',
+            'polygon':  'https://polygonscan.com',
+            'bnb':      'https://bscscan.com',
+        } %}
+        {% for tx in txs %}
+        <tr data-chain="{{ tx.chain }}">
+            <td class="muted">{{ tx.block_timestamp|date('Y-m-d H:i') }}</td>
+            <td><span class="badge badge-chain">{{ tx.chain }}</span></td>
+            <td class="amount">{{ tx.gas_used|number_format }}</td>
+            <td class="amount muted">{{ (tx.gas_price_wei / 1e9)|number_format(3) }}</td>
+            <td class="amount" style="color:#3fb950">{{ tx.gas_cost_native|number_format(8) }} {{ tx.token }}</td>
+            <td class="amount" style="color:#e3b341">
+                {% if tx.gas_cost_usd %}${{ tx.gas_cost_usd|number_format(4) }}{% else %}<span class="muted">—</span>{% endif %}
+            </td>
+            <td>
+                {% set explorer = explorerBase[tx.chain_slug] ?? '#' %}
+                <a href="{{ explorer }}/tx/{{ tx.tx_hash }}" target="_blank">
+                    {{ tx.tx_hash|slice(0,8) }}…{{ tx.tx_hash|slice(-6) }}
+                </a>
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    <script>
+    (function () {
+        const sel  = document.getElementById('ef-chain');
+        const rows = document.querySelectorAll('#txs-table tbody tr');
+        sel.addEventListener('change', function () {
+            const c = sel.value;
+            rows.forEach(function (tr) {
+                tr.style.display = (!c || tr.dataset.chain === c) ? '' : 'none';
+            });
+        });
+    })();
+    </script>
+    {% endif %}
+
+</div>
+{% endblock %}
